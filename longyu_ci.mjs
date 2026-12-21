@@ -118,10 +118,13 @@ async function doTasks() {
   // follow, cannot be worked by script) so it is skipped here.
   // Proven 21 Dec on akun1 share-28: open -> wait ~15s -> verify = done.
   // Verify too early returns HTTP 409 not_confirmed, so wait 20s after opens.
+  // Proven 21 Dec: repost/like/reply/tg tasks are one-time; re-verify after
+  // boost expiry returns the OLD boostEndsAt (no renewal) and spamming them
+  // hits HTTP 429. Only the daily share-<day> task renews. So todo = tasks
+  // not done yet (new share each day, any new quest), follow excluded.
   const t = await api('GET', '/v1/tasks?with=reply,telegram');
   if (!t.eligible) { console.log(`  tasks: not eligible (${t.reason ?? '?'})`); return; }
-  const now = Date.now() / 1000;
-  const todo = t.tasks.filter(x => x.kind !== 'follow' && (!x.done || (x.boostEndsAt && Number(x.boostEndsAt) <= now)));
+  const todo = t.tasks.filter(x => x.kind !== 'follow' && !x.done);
   const follow = t.tasks.find(x => x.kind === 'follow');
   console.log(`  tasks: ${t.tasks.filter(x => x.done).length}/${t.tasks.length} done, todo=${todo.length}, follow=${follow ? (follow.done ? 'done' : 'NOT done (manual)') : 'none'}`);
   if (!todo.length) return;

@@ -111,6 +111,37 @@ async function startMining() {
   console.log('  mining session STARTED');
 }
 
+async function doTasks() {
+  // Quest boost: +5% per task for 6 hours (boostBps/hours from server).
+  // User instruction 21 Dec: just open then verify, no need to actually do
+  // like/repost/reply/share/tg tasks; follow is the exception (must really
+  // follow, cannot be worked by script) so it is skipped here.
+  // Proven 21 Dec on akun1 share-28: open -> wait ~15s -> verify = done.
+  // Verify too early returns HTTP 409 not_confirmed, so wait 20s after opens.
+  const t = await api('GET', '/v1/tasks?with=reply,telegram');
+  if (!t.eligible) { console.log(`  tasks: not eligible (${t.reason ?? '?'})`); return; }
+  const now = Date.now() / 1000;
+  const todo = t.tasks.filter(x => x.kind !== 'follow' && (!x.done || (x.boostEndsAt && Number(x.boostEndsAt) <= now)));
+  const follow = t.tasks.find(x => x.kind === 'follow');
+  console.log(`  tasks: ${t.tasks.filter(x => x.done).length}/${t.tasks.length} done, todo=${todo.length}, follow=${follow ? (follow.done ? 'done' : 'NOT done (manual)') : 'none'}`);
+  if (!todo.length) return;
+  for (const x of todo) {
+    try { await api('POST', `/v1/tasks/${x.id}/open`); } catch (e) { console.log(`  task open ${x.id} ERROR ${e.message}`); }
+    await sleep(1000);
+  }
+  await sleep(20000);
+  let done = 0;
+  for (const x of todo) {
+    try {
+      const r = await api('POST', `/v1/tasks/${x.id}/verify`);
+      if (r.done) done++;
+      console.log(`  task ${x.id} verify done=${r.done} boostEnds=${wib(r.boostEndsAt)}`);
+    } catch (e) { console.log(`  task verify ${x.id} ERROR ${e.message}`); }
+    await sleep(1000);
+  }
+  console.log(`  tasks verified this run: ${done}/${todo.length}`);
+}
+
 async function runAccount(acct) {
   const wallet = new Wallet(acct.privateKey);
   if (wallet.address.toLowerCase() !== acct.address.toLowerCase()) throw new Error('bundle address mismatch');
@@ -139,6 +170,7 @@ async function runAccount(acct) {
     const r = await api('POST', '/v1/rewards/claim');
     console.log(`  CLAIMED ${fmt(rewards.claimable)} LONG ->`, JSON.stringify(r).slice(0, 200));
   }
+  try { await doTasks(); } catch (e) { console.log(`  tasks ERROR ${e.message}`); }
   status = await api('GET', '/v1/mining/status');
   console.log(`  after: canStart=${status.canStart} checks=${status.session?.chainChecks ?? 0} checkBps=${status.bonuses?.checkBps ?? 0} taskBps=${status.taskBps} nextAllowed=${wib(status.nextAllowedAt)} earned=${fmt(status.balances?.earned)} claimable=${fmt(status.balances?.claimable)} pending=${fmt(status.balances?.pending)}`);
   accessToken = null;

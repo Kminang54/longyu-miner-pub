@@ -163,8 +163,18 @@ async function runAccount(acct) {
     const cc = await checkChain();
     const last = BigInt(status.session.lastCheckedOutput ?? 0);
     if (cc.index > last) {
-      const r = await api('POST', '/v1/mining/check', { index: String(cc.index), parts: cc.parts });
-      console.log(`  chain check index=${cc.index} (last=${last}) ->`, JSON.stringify(r).slice(0, 200));
+      // mining/check rate-limits per IP (429); retry once, never fail the
+      // account over a check — mining restart/claim/tasks must still run.
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const r = await api('POST', '/v1/mining/check', { index: String(cc.index), parts: cc.parts });
+          console.log(`  chain check index=${cc.index} (last=${last}) ->`, JSON.stringify(r).slice(0, 200));
+          break;
+        } catch (e) {
+          console.log(`  chain check attempt ${attempt} ERROR ${e.message}`);
+          if (attempt === 1) await sleep(15000);
+        }
+      }
     } else console.log(`  chain check skipped: index=${cc.index} already checked (counted=false for repeats, avoids 429)`);
   } else console.log('  resting, no active session');
 
@@ -185,7 +195,7 @@ let ok = 0;
 for (const acct of accounts) {
   try { await runAccount(acct); ok++; }
   catch (e) { console.log(`[${acct.label}] ERROR: ${e.message}`); accessToken = null; }
-  await sleep(30000); // mining/check rate-limits per IP (429 seen back-to-back)
+  await sleep(10000); // spacing vs mining/check 429; 30s x 20 accounts blew the 10m job timeout 21 Dec
 }
 console.log(`done: ${ok}/${accounts.length} accounts OK`);
 if (ok === 0) process.exit(1);
